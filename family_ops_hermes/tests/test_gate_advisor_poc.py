@@ -175,5 +175,38 @@ class ActiveVisionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(store.active_classify(frame(True), "below_horizon")[0], "UNKNOWN")
 
 
+
+class LivePollingTests(unittest.TestCase):
+    def test_intervals_and_pressure_override(self):
+        from ha_gate_advisor import visual_poll_interval
+        self.assertEqual(visual_poll_interval("CLOSED", False, False), 10)
+        self.assertEqual(visual_poll_interval("OPEN", False, False), 5)
+        self.assertEqual(visual_poll_interval("OPEN", True, False), 2)
+        self.assertEqual(visual_poll_interval("OPEN", True, True), 30)
+
+    def test_pulse_change_only_and_no_initial_false_burst(self):
+        from ha_gate_advisor import GATE_PULSE_ENTITIES
+        g = GateAdvisor(lambda *_: None)
+        entity = GATE_PULSE_ENTITIES[0]
+        g._observe_pulses({entity: {"state": "off", "last_changed": "a"}}, 10)
+        self.assertEqual(g.burst_until, 0)
+        g._observe_pulses({entity: {"state": "off", "last_changed": "b"}}, 15)
+        self.assertEqual(g.burst_until, 45)
+        g._observe_pulses({entity: {"state": "off", "last_changed": "b"}}, 20)
+        self.assertEqual(g.burst_until, 45)
+
+    def test_fast_observation_invalidates_but_does_not_build_advisor_history(self):
+        g = GateAdvisor(lambda *_: None)
+        g.latest = "CLOSED"
+        g.visual_history = [(10, "CLOSED")]
+        g._record_visual("CLOSED")
+        self.assertEqual(g.visual_history, [(10, "CLOSED")])
+        self.assertIsNotNone(g.visual_payload()["attributes"]["last_check_utc"])
+        g._record_visual("OPEN")
+        self.assertEqual(g.visual_history, [])
+        self.assertEqual(g.visual_payload()["state"], "OPEN")
+        self.assertFalse(g.visual_payload()["attributes"]["controls_actuator"])
+
+
 if __name__ == "__main__":
     unittest.main()
