@@ -23,7 +23,35 @@ API = "http://supervisor/core/api"
 HEADERS = {"Authorization": "Bearer " + os.environ.get("SUPERVISOR_TOKEN", "")}
 STATUS = Path("/tmp/hermes_gate_advisor_status.json")
 CAMERA = "camera.nvr_car_porch_cam_sub"
-INTERVAL_SECONDS = 120
+INTERVAL_SECONDS = 120  # existing advisor/GPS cadence, unchanged
+VISUAL_INTERVAL_SECONDS = 10
+OPEN_INTERVAL_SECONDS = 5
+BURST_INTERVAL_SECONDS = 2
+BURST_SECONDS = 30
+BACKOFF_SECONDS = 30
+# Read-only observation of momentary switch timestamps, never physical state.
+GATE_PULSE_ENTITIES = ("switch.bothgate", "switch.rightgate")
+VISUAL_ENTITY = "sensor.hermes_gate_visual"
+
+def visual_poll_interval(state, burst, pressure):
+    if pressure:
+        return BACKOFF_SECONDS
+    if burst:
+        return BURST_INTERVAL_SECONDS
+    return OPEN_INTERVAL_SECONDS if state == "OPEN" else VISUAL_INTERVAL_SECONDS
+
+def resource_pressure():
+    try:
+        mem = {}
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            key, value = line.split(":", 1)
+            if key in ("MemTotal", "MemAvailable"):
+                mem[key] = int(value.split()[0])
+        if mem["MemAvailable"] / mem["MemTotal"] < .20:
+            return True
+        return os.getloadavg()[0] / max(1, os.cpu_count() or 1) > .85
+    except (OSError, ValueError, KeyError, ZeroDivisionError):
+        return True
 # ROIs are normalized to the 1536x864 CCTV composition; they exclude public street.
 ROIS = {
     "middle": (.39, .66, .42, .68),
@@ -101,6 +129,9 @@ class GateAdvisor:
         self.dataset = GateDataset()
         self.dashboard_signature = None
         self.dashboard_publish_at = 0.0
+        self.last_visual_check = None
+        self.pulse_markers = {}
+        self.burst_until = 0.0
 
     def _save(self, **fields):
         safe = {
@@ -262,20 +293,75 @@ class GateAdvisor:
                     "similarity": diagnostic.get("similarity", 0.0),
                 },
             },
-            "sensor.hermes_gate_visual": {
-                "state": self.latest,
-                "attributes": {"friendly_name": "Visual Gate (CCTV estimate)", "icon": "mdi:gate",
-                               "confidence_margin": round(float(confidence), 3),
-                               "model": diagnostic.get("model", "none"),
-                               "model_id": diagnostic.get("model_id", "none"),
-                               "is_physical_sensor": False, "controls_actuator": False,
-                               "display_only": provisional},
-            },
+            VISUAL_ENTITY: self.visual_payload(confidence),
             "sensor.hermes_gate_collection_errors": {
                 "state": str(s["errors"]),
                 "attributes": {"friendly_name": "Capture Errors", "icon": "mdi:alert-circle-outline"},
             },
         }
+
+    def visual_payload(self, confidence=0.0):
+        diagnostic = self.vision_diagnostic
+        return {
+            "state": self.latest,
+            "attributes": {
+                "friendly_name": "Visual Gate (CCTV estimate)", "icon": "mdi:gate",
+                "confidence_margin": round(float(confidence), 3),
+                "model": diagnostic.get("model", "none"),
+                "model_id": diagnostic.get("model_id", "none"),
+                "is_physical_sensor": False, "controls_actuator": False,
+                "display_only": bool(diagnostic.get("provisional")),
+                "last_check_utc": self.last_visual_check,
+            },
+        }
+
+    def _observe_pulses(self, states, now):
+        for entity in GATE_PULSE_ENTITIES:
+            row = states.get(entity, {})
+            marker = row.get("last_changed")
+            if row.get("state") not in ("on", "off") or not marker:
+                continue
+            previous = self.pulse_markers.get(entity)
+            self.pulse_markers[entity] = marker
+            if previous is not None and previous != marker:
+                self.burst_until = max(self.burst_until, now + BURST_SECONDS)
+
+    async def _visual_states(self, session):
+        async def read(entity):
+            async with session.get(API + "/states/" + entity, headers=HEADERS, timeout=5) as r:
+                return await r.json() if r.status == 200 else {}
+        entities = (CAMERA, "sun.sun", *GATE_PULSE_ENTITIES)
+        values = await asyncio.gather(*(read(e) for e in entities), return_exceptions=True)
+        return {e: v for e, v in zip(entities, values) if isinstance(v, dict)}
+
+    def _record_visual(self, current):
+        # Fast checks may invalidate advisor history, but cannot build it.
+        if (current not in ("OPEN", "CLOSED") or current != self.latest
+                or self.vision_diagnostic.get("provisional")):
+            self.visual_history.clear()
+        self.latest = current
+        self.last_visual_check = dt.datetime.now(dt.timezone.utc).isoformat()
+
+    async def fast_check(self, session):
+        if not self.dataset.enabled:
+            return
+        try:
+            states = await self._visual_states(session)
+            self._observe_pulses(states, time.monotonic())
+            current, confidence = await self._visual(session, states)
+        except Exception:
+            current, confidence = "UNKNOWN", 0.0
+            self.vision_diagnostic = {"reason": "SENSOR_READ_FAILED", "model": "none"}
+        self._record_visual(current)
+        # One virtual state only: no full dataset dashboard or GPS fetch on fast checks.
+        try:
+            async with session.post(API + "/states/" + VISUAL_ENTITY, headers=HEADERS,
+                                    json=self.visual_payload(confidence), timeout=5) as resp:
+                if resp.status not in (200, 201):
+                    raise RuntimeError("visual_state_write_failed")
+                await resp.read()
+        except Exception:
+            self.visual_history.clear()
 
     async def publish_dashboard(self, session, confidence=0.0):
         """Push virtual HA states; no external network and NO service/actuator calls."""
@@ -451,9 +537,10 @@ class GateAdvisor:
             self.sent_today=0
         try:
             states=await self._states(session)
+            self._observe_pulses(states, now)
             current, confidence=await self._visual(session,states)
         except Exception:
-            self.latest="UNKNOWN"
+            self._record_visual("UNKNOWN")
             self.vision_diagnostic = {
                 "reason": "SENSOR_READ_FAILED", "model": "none", "similarity": 0.0}
             self.shadow_live = {"prediction": "UNKNOWN", "reason": "SENSOR_READ_FAILED", "model_id": "none"}
@@ -462,7 +549,7 @@ class GateAdvisor:
             with contextlib.suppress(Exception):
                 await self.publish_dashboard(session)
             return
-        self.latest=current
+        self._record_visual(current)
         if self.vision_diagnostic.get("provisional"):
             self.visual_history.clear()  # never use display-only estimates in advice
         else:
@@ -510,7 +597,18 @@ class GateAdvisor:
         if not self.enabled:
             self._save(reason="disabled_by_option")
             return
-        await asyncio.sleep(60)
+        await asyncio.sleep(10)
+        next_advisor = 0.0
         while True:
-            await self.check_once(session)
-            await asyncio.sleep(INTERVAL_SECONDS)
+            started = time.monotonic()
+            if started >= next_advisor:
+                await self.check_once(session)
+                next_advisor = started + INTERVAL_SECONDS
+            else:
+                await self.fast_check(session)
+            now = time.monotonic()
+            interval = visual_poll_interval(self.latest, now < self.burst_until, resource_pressure())
+            if not self.dataset.enabled:
+                interval = INTERVAL_SECONDS
+            # No overlapping inference; slow camera or resource pressure reduces rate.
+            await asyncio.sleep(max(1.0, min(interval, next_advisor - now)))
