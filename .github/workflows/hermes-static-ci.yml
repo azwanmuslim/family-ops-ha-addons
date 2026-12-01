@@ -26,6 +26,8 @@ jobs:
           python -m py_compile family_ops_hermes/ha_home_capabilities.py
           python -m py_compile family_ops_hermes/ha_gate_advisor.py
           python -m py_compile family_ops_hermes/ha_porch_vision.py
+          python -m py_compile family_ops_hermes/ha_porch_dataset.py
+          python -m py_compile family_ops_hermes/ha_porch_review.py
           python -m py_compile family_ops_hermes/ha_gate_dataset.py
           python -m py_compile family_ops_hermes/ha_gate_structure.py
           python -m py_compile family_ops_hermes/ha_gate_shadow.py
@@ -45,7 +47,7 @@ jobs:
           import pathlib,yaml
           root = pathlib.Path('family_ops_hermes')
           cfg = yaml.safe_load((root/'config.yaml').read_text())
-          assert cfg['version'] == '2026.5.7-57'
+          assert cfg['version'] == '2026.5.7-58'
           assert cfg['homeassistant_api'] is True
           assert cfg['options']['ha_telegram_bridge'] is False
           assert cfg['options']['ha_gate_advisor'] is False
