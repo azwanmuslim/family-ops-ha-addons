@@ -1,5 +1,5 @@
 name: Hermes Personal AI (Codex)
-version: "2026.5.7-56"
+version: "2026.5.7-57"
 slug: family_ops_hermes
 description: Run Hermes Agent as a Home Assistant add-on using the official Hermes image.
 url: https://github.com/NousResearch/hermes-agent
@@ -31,6 +31,7 @@ options:
   ha_telegram_bridge: false
   ha_gate_advisor: false
   ha_gate_dataset: false
+  ha_porch_vision: true
   ha_telegram_chat_id: ""
   ha_telegram_user_id: ""
   ha_telegram_plain_text: false
@@ -50,6 +51,7 @@ schema:
   ha_telegram_bridge: bool?
   ha_gate_advisor: bool?
   ha_gate_dataset: bool?
+  ha_porch_vision: bool?
   ha_telegram_chat_id: str?
   ha_telegram_user_id: str?
   ha_telegram_plain_text: bool?

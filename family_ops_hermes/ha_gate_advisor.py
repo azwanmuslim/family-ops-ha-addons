@@ -18,6 +18,7 @@ from pathlib import Path
 import time
 import zlib
 from ha_gate_dataset import GateDataset
+from ha_porch_vision import PorchVision, ENTITY as PORCH_ENTITY
 
 API = "http://supervisor/core/api"
 HEADERS = {"Authorization": "Bearer " + os.environ.get("SUPERVISOR_TOKEN", "")}
@@ -132,6 +133,8 @@ class GateAdvisor:
         self.last_visual_check = None
         self.pulse_markers = {}
         self.burst_until = 0.0
+        self.porch = PorchVision() if os.environ.get('HA_PORCH_VISION','false').lower() == 'true' else None
+        self.porch_frame_seen = False
 
     def _save(self, **fields):
         safe = {
@@ -342,6 +345,16 @@ class GateAdvisor:
         self.latest = current
         self.last_visual_check = dt.datetime.now(dt.timezone.utc).isoformat()
 
+    async def _publish_porch(self, session):
+        if self.porch is None:
+            return
+        if not self.porch_frame_seen:
+            self.porch.reset()
+        self.porch_frame_seen = False
+        with contextlib.suppress(Exception):
+            async with session.post(API + '/states/' + PORCH_ENTITY, headers=HEADERS, json=self.porch.payload(), timeout=2) as r:
+                await r.read()
+
     async def fast_check(self, session):
         if not self.dataset.enabled:
             return
@@ -362,6 +375,8 @@ class GateAdvisor:
                 await resp.read()
         except Exception:
             self.visual_history.clear()
+
+        await self._publish_porch(session)
 
     async def publish_dashboard(self, session, confidence=0.0):
         """Push virtual HA states; no external network and NO service/actuator calls."""
@@ -411,6 +426,9 @@ class GateAdvisor:
             if self.dataset.capture_routine(image, sun.get("state", "unknown")):
                 print("HERMES_GATE_DATASET: sample_saved=true", flush=True)
         learned, margin, diagnostic = self.dataset.active_classify(image, lighting)
+        if self.porch is not None:
+            self.porch.observe(image, lighting)
+            self.porch_frame_seen = True
         self.vision_diagnostic = diagnostic
         # Historical shadow entity remains a compatibility alias only.
         self.shadow_live = {"prediction": learned, "reason": diagnostic["reason"],
@@ -548,6 +566,7 @@ class GateAdvisor:
             self._save(reason="sensor_read_failed")
             with contextlib.suppress(Exception):
                 await self.publish_dashboard(session)
+            await self._publish_porch(session)
             return
         self._record_visual(current)
         if self.vision_diagnostic.get("provisional"):
@@ -564,6 +583,7 @@ class GateAdvisor:
                    gps_approaching=bool(arriving), gps_trend=self.gps_trend)
         with contextlib.suppress(Exception):
             await self.publish_dashboard(session, confidence)
+        await self._publish_porch(session)
         if self.vision_diagnostic.get("provisional") or not self.enabled or not stable or self.sent_today>=4:
             return
         key=None
