@@ -35,7 +35,7 @@ class DatasetTests(unittest.TestCase):
         a=[20,40,80,110]*3
         occupied=[.2]*32
         empty=[1.5]*32
-        rows=[(i, "OCCUPIED" if i%2==0 else "EMPTY",occupied if i%2==0 else empty,a) for i in range(12)]
+        rows=[(i*600, "OCCUPIED" if i%2==0 else "EMPTY",occupied if i%2==0 else empty,a) for i in range(12)]
         report,train=evaluate(rows)
         self.assertTrue(report["qualified"])
         self.assertEqual(report["recall"],{"OCCUPIED":100.,"EMPTY":100.})
@@ -52,7 +52,7 @@ class DatasetTests(unittest.TestCase):
                 with ds.connect() as c:
                     for i in range(12):
                         label="OCCUPIED" if i%2==0 else "EMPTY"
-                        c.execute("INSERT INTO samples VALUES(?,?,?,?,?,?,?,?)",(str(i),1990000+i*60,"above_horizon",label,"manual_request",b"",json.dumps([.2 if i%2==0 else 1.5]*32),a))
+                        c.execute("INSERT INTO samples VALUES(?,?,?,?,?,?,?,?)",(str(i),1990000+i*600,"above_horizon",label,"manual_request",b"",json.dumps([.2 if i%2==0 else 1.5]*32),a))
                 self.assertEqual(ds.policy("above_horizon"),"PAUSED_THRESHOLD_MET")
                 self.assertEqual(ds.policy("below_horizon"),"COLLECTING")
                 ds.confirm_existing("11","UNKNOWN",expected="EMPTY")
