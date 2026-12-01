@@ -146,7 +146,19 @@ class GateDataset:
             return
         records = self.entries()
         now = time.time()
-        size = sum((self.root / (p.stem + ".jpg")).stat().st_size for p, _ in records)
+        # Review and advisor processes can prune the same expired sample concurrently.
+        # A file disappearing between entries() and stat() must not kill the review server.
+        size = 0
+        available = []
+        for meta, row in records:
+            try:
+                size += (self.root / (meta.stem + ".jpg")).stat().st_size
+                available.append((meta, row))
+            except FileNotFoundError:
+                continue
+            except OSError:
+                self.errors += 1
+        records = available
         for meta, row in list(records):
             photo = self.root / (meta.stem + ".jpg")
             try:
