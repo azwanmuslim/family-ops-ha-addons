@@ -13,6 +13,7 @@ ROOT=Path("/data/porch_vision")
 LABELS=("OCCUPIED","EMPTY")
 LIGHTS=("above_horizon","below_horizon")
 ROI=(.43,.78,.93,1.0)
+REVIEW_ROI=(.30,.47,.99,1.0)  # wider owner context; training ROI unchanged
 ANCHOR=(.06,.20,.33,.64)
 INTERVAL=1800
 RETENTION=14*86400
@@ -28,7 +29,8 @@ def features(jpeg):
         w,h=raw.size
         if not (640<=w<=5000 and 360<=h<=3000 and 1.72<w/h<1.84):
             raise ValueError("invalid_geometry")
-        im=ImageOps.exif_transpose(raw).convert("L")
+        color=ImageOps.exif_transpose(raw).convert("RGB")
+        im=color.convert("L")
         w,h=im.size
         def crop(box):
             x1,y1,x2,y2=box
@@ -40,8 +42,9 @@ def features(jpeg):
             raise ValueError("weak_pose")
         norm=max(25,sum(anchor)/len(anchor))
         vector=[v/norm for v in tile]
-        preview=porch.copy()
-        preview.thumbnail((640,300))
+        x1,y1,x2,y2=REVIEW_ROI
+        preview=color.crop((round(w*x1),round(h*y1),round(w*x2),round(h*y2)))
+        preview.thumbnail((800,500))
         out=io.BytesIO()
         preview.save(out,format="JPEG",quality=78)
         return out.getvalue(),vector,anchor
