@@ -5,8 +5,13 @@ NGINX_PID=""
 TTYD_PID=""
 TG_BRIDGE_PID=""
 GATE_REVIEW_PID=""
+PORCH_REVIEW_PID=""
 
 shutdown() {
+  if [ -n "${PORCH_REVIEW_PID}" ] && kill -0 "${PORCH_REVIEW_PID}" >/dev/null 2>&1; then
+    kill -TERM "${PORCH_REVIEW_PID}" >/dev/null 2>&1 || true
+    wait "${PORCH_REVIEW_PID}" 2>/dev/null || true
+  fi
   if [ -n "${GATE_REVIEW_PID}" ] && kill -0 "${GATE_REVIEW_PID}" >/dev/null 2>&1; then
     kill -TERM "${GATE_REVIEW_PID}" >/dev/null 2>&1 || true
     wait "${GATE_REVIEW_PID}" 2>/dev/null || true
@@ -88,6 +93,11 @@ if [ "${HA_GATE_DATASET:-false}" = "true" ]; then
   echo "Starting private local gate image review server"
   /opt/hermes/.venv/bin/python -u /ha_gate_review.py &
   GATE_REVIEW_PID=$!
+fi
+
+if [ "${HA_PORCH_VISION:-false}" = "true" ]; then
+  /opt/hermes/.venv/bin/python -u /ha_porch_review.py &
+  PORCH_REVIEW_PID=$!
 fi
 
 echo "Starting ingress nginx on port 9119"
