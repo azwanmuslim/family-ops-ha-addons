@@ -74,9 +74,15 @@ def evaluate(rows):
     for row in sorted(rows,key=lambda x:x[0]):
         ts,label,v,a=row
         if not groups or groups[-1][0]!=label:
-            groups.append((label,[]))
+            groups.append((label,[],ts))
         groups[-1][1].append((label,v,a))
-    by={label:[g[1] for g in groups if g[0]==label] for label in LABELS}
+    # Require at least five minutes between starts of same-class sessions.
+    by={label:[] for label in LABELS}
+    last={}
+    for label,items,ts in groups:
+        if ts-last.get(label,-1e20)>=300:
+            by[label].append(items)
+            last[label]=ts
     counts={k:len(v) for k,v in by.items()}
     report={"sessions":counts,"recall":{k:None for k in LABELS},"qualified":False}
     if min(counts.values())<MIN_SESSIONS:
