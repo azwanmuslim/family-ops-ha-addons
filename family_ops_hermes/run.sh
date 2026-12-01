@@ -184,6 +184,14 @@ print("true" if options.get("ha_gate_dataset", False) else "false")
 PY
 )"
 export HA_GATE_DATASET
+HA_PORCH_VISION="$("$HERMES_PYTHON" - <<'PY'
+from pathlib import Path
+import json
+options = json.loads(Path('/data/options.json').read_text(encoding='utf-8'))
+print('true' if options.get('ha_porch_vision', True) else 'false')
+PY
+)"
+export HA_PORCH_VISION
 
 readarray -t TG_OPTIONS < <("$HERMES_PYTHON" - <<'PY'
 import json
