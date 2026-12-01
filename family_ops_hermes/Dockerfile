@@ -38,6 +38,9 @@ COPY ha-telegram-bridge.py /ha-telegram-bridge.py
 COPY ha_home_capabilities.py /ha_home_capabilities.py
 COPY ha_gate_advisor.py /ha_gate_advisor.py
 COPY ha_porch_vision.py /ha_porch_vision.py
+COPY ha_porch_dataset.py /ha_porch_dataset.py
+COPY ha_porch_review.py /ha_porch_review.py
+COPY porch-review.html /usr/share/nginx/html/porch-review.html
 COPY ha_gate_dataset.py /ha_gate_dataset.py
 COPY ha_gate_structure.py /ha_gate_structure.py
 COPY ha_gate_shadow.py /ha_gate_shadow.py

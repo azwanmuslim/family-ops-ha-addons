@@ -133,7 +133,12 @@ class GateAdvisor:
         self.last_visual_check = None
         self.pulse_markers = {}
         self.burst_until = 0.0
-        self.porch = PorchVision() if os.environ.get('HA_PORCH_VISION','false').lower() == 'true' else None
+        self.porch = None
+        if os.environ.get('HA_PORCH_VISION','false').lower() == 'true':
+            try:
+                self.porch = PorchVision()
+            except Exception:
+                print('HERMES_PORCH: dataset_init_failed', flush=True)
         self.porch_frame_seen = False
 
     def _save(self, **fields):
